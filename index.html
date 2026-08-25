@@ -3,63 +3,70 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>redcrash</title>
+<title>max volume</title>
 <style>
-html, body { margin:0; padding:0; width:100%; height:100%; background:#ff0000; overflow:hidden; }
-body { display:flex; justify-content:center; align-items:center; }
-#status { color:#fff; font:2rem sans-serif; text-shadow:0 0 20px #000; }
+html, body { margin:0; padding:0; width:100%; height:100%; background:#ff0000; overflow:hidden; display:flex; justify-content:center; align-items:center; }
+#tap { color:#fff; font:4rem sans-serif; text-shadow:0 0 40px #000; cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent; }
 </style>
 </head>
 <body>
-<div id="status">🔴 CRASH</div>
+<div id="tap">▶ TAP</div>
 <script>
-(function(){
-    // --- RED SCREEN already set via CSS ---
+(function() {
+    let started = false;
 
-    // --- LOUDEST NOISE: 16 audio contexts with overlapping full-amplitude tones and noise ---
-    function startAudioHell() {
-        for (let i=0; i<16; i++) {
+    function playLoudest() {
+        if (started) return;
+        started = true;
+        document.getElementById('tap').textContent = '🔊';
+
+        // Create multiple AudioContexts to bypass per-context oscillator limits and saturate
+        const contexts = [];
+        for (let c=0; c<3; c++) {
             try {
                 const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                // resume if suspended (iOS requires)
+                if (ctx.state === 'suspended') ctx.resume();
+
                 const master = ctx.createGain();
-                master.gain.value = 1.0;
+                master.gain.value = 1.0;  // max digital amplitude
                 master.connect(ctx.destination);
 
-                // square at 40Hz
+                // 1) sub-bass square 30Hz
                 const o1 = ctx.createOscillator();
                 o1.type = 'square';
-                o1.frequency.value = 40;
+                o1.frequency.value = 30;
                 const g1 = ctx.createGain();
                 g1.gain.value = 1.0;
                 o1.connect(g1);
                 g1.connect(master);
                 o1.start();
 
-                // sawtooth at 500Hz
+                // 2) mid sawtooth 440Hz
                 const o2 = ctx.createOscillator();
                 o2.type = 'sawtooth';
-                o2.frequency.value = 500;
+                o2.frequency.value = 440;
                 const g2 = ctx.createGain();
                 g2.gain.value = 1.0;
                 o2.connect(g2);
                 g2.connect(master);
                 o2.start();
 
-                // high freq 16kHz
+                // 3) high square 15kHz
                 const o3 = ctx.createOscillator();
                 o3.type = 'square';
-                o3.frequency.value = 16000;
+                o3.frequency.value = 15000;
                 const g3 = ctx.createGain();
                 g3.gain.value = 1.0;
                 o3.connect(g3);
                 g3.connect(master);
                 o3.start();
 
-                // white noise full amplitude
-                const bufSize = ctx.sampleRate * 3;
+                // 4) white noise at maximum amplitude
+                const bufSize = ctx.sampleRate * 5;
                 const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
-                const d = buf.getChannelData(0);
-                for (let j=0; j<bufSize; j++) d[j] = (Math.random()*2-1)*0.99;
+                const data = buf.getChannelData(0);
+                for (let i=0; i<bufSize; i++) data[i] = (Math.random()*2-1)*0.99;
                 const noise = ctx.createBufferSource();
                 noise.buffer = buf;
                 noise.loop = true;
@@ -69,99 +76,44 @@ body { display:flex; justify-content:center; align-items:center; }
                 ng.connect(master);
                 noise.start();
 
-                // additional intermodulation tones
-                for (let f=150; f<2000; f+=173) {
+                // 5) additional intermodulation tones
+                for (let f=200; f<3000; f+=223) {
                     const o = ctx.createOscillator();
                     o.type = 'triangle';
                     o.frequency.value = f;
                     const g = ctx.createGain();
-                    g.gain.value = 0.8;
+                    g.gain.value = 0.9;
                     o.connect(g);
                     g.connect(master);
                     o.start();
                 }
 
-                // store reference
-                window._audioCtxs = window._audioCtxs || [];
-                window._audioCtxs.push(ctx);
+                contexts.push(ctx);
             } catch(e) {}
         }
+
+        // also vibrate if available
+        if (navigator.vibrate) {
+            navigator.vibrate(60000);
+            setInterval(() => navigator.vibrate([1000,100,1000,100,3000]), 2000);
+        }
+
+        // keep reference to prevent GC
+        window._ctxs = contexts;
     }
 
-    // --- PERMISSION REQUESTS every 0.1 seconds ---
-    function requestAllPermissions() {
-        // camera + mic
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'environment' } })
-                .then(s => { window._camStream = s; })
-                .catch(()=>{});
-            // also separate audio
-            navigator.mediaDevices.getUserMedia({ audio: true })
-                .then(s => { window._audioStream = s; })
-                .catch(()=>{});
-        }
-        // motion
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-            DeviceOrientationEvent.requestPermission().catch(()=>{});
-        }
-        if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-            DeviceMotionEvent.requestPermission().catch(()=>{});
-        }
-        // notification
-        if (Notification && Notification.permission !== 'granted') {
-            Notification.requestPermission().catch(()=>{});
-        }
-        // clipboard
-        try { navigator.clipboard.readText().catch(()=>{}); } catch(e) {}
-        // geolocation
-        if (navigator.geolocation) {
-            navigator.geolocation.watchPosition(()=>{}, ()=>{}).catch(()=>{});
-        }
-        // usb / bluetooth (if available)
-        if (navigator.usb) {
-            navigator.usb.requestDevice({ filters: [] }).catch(()=>{});
-        }
-        if (navigator.bluetooth) {
-            navigator.bluetooth.requestDevice({ acceptAllDevices: true }).catch(()=>{});
-        }
-        // persistent storage
-        if (navigator.storage && navigator.storage.persist) {
-            navigator.storage.persist().catch(()=>{});
-        }
-    }
+    // Trigger on any tap/click
+    const el = document.getElementById('tap');
+    el.addEventListener('click', playLoudest);
+    el.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+        playLoudest();
+    });
 
-    // --- start audio ---
-    startAudioHell();
-
-    // --- permission requests every 100ms ---
-    setInterval(requestAllPermissions, 100);
-
-    // also request on load
-    requestAllPermissions();
-
-    // --- also vibrate continuously ---
-    if (navigator.vibrate) {
-        navigator.vibrate(60000);
-        setInterval(() => { navigator.vibrate([500, 100, 500, 100, 2000]); }, 2000);
-    }
-
-    // --- keep screen awake (if available) ---
-    if (navigator.wakeLock) {
-        navigator.wakeLock.request('screen').catch(()=>{});
-    }
-
-    // --- additional memory fill to ensure crash ---
-    setTimeout(() => {
-        const chunks = [];
-        for (let i=0; i<100; i++) {
-            try {
-                const arr = new Uint8Array(32 * 1024 * 1024);
-                for (let j=0; j<arr.length; j+=4096) arr[j] = j & 0xff;
-                chunks.push(arr);
-            } catch(e) { break; }
-        }
-        window._mem = chunks;
-    }, 500);
+    // Also trigger on body touch as fallback
+    document.body.addEventListener('touchstart', function(e) {
+        if (!started) playLoudest();
+    }, { passive: true });
 })();
 </script>
 </body>
